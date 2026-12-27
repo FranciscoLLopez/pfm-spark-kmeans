@@ -13,13 +13,18 @@ class Functions(val spark: SparkSession) {
   // Return (String,Vector)
   // The variables are categorized
   import spark.implicits._
+
+  // Columns that must never be model inputs: "id" is only an identifier and
+  // "class" is the fraud label we want to compare the clusters against.
+  private val excludedColumns = Set("id", "class")
+
   // data = dataframe input
   // K = number of cluster for kmeans
   // n = n dimension to reduce PCA
   def calculusKmeanFit(data: DataFrame, k: Int, n: Int): PipelineModel = {
 
     val assembler = new VectorAssembler().
-      setInputCols(data.columns).
+      setInputCols(data.columns.filterNot(excludedColumns.contains)).
       setOutputCol("featureVector")
 
     val scaler = new StandardScaler()
