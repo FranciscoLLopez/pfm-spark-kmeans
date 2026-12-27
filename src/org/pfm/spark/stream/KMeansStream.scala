@@ -12,12 +12,7 @@ import org.apache.log4j.Logger
 import org.apache.spark.sql.types._
 import org.apache.spark.SparkContext
 
-import org.viz.lightning._
-import org.viz.lightning.types._
-import org.viz.lightning.Visualization
-
-import java.awt.Desktop
-import java.net.URI
+import org.pfm.spark.utils.ScatterPlot
 
 import org.apache.spark.ml.linalg.{ Vector, Vectors }
 
@@ -28,8 +23,7 @@ object KMeansStream {
   def main(args: Array[String]) {
 
     val masterKudu: String = Configuration.props.getString("stream.kudu_server")
-    val lightning_server: String = Configuration.props.getString("stream.lightning_server")
-    val heroku_app: String = Configuration.props.getString("stream.heroku_app")
+    val plotFile: String = Configuration.props.getString("stream.plot_file")
     val size_point: Int = Configuration.props.getInt("stream.size_point")
     val dataset_delimiter: String = Configuration.props.getString("stream.delimiter")
     val kafka_topic: String = Configuration.props.getString("stream.kafka_topic")
@@ -57,7 +51,7 @@ object KMeansStream {
       "key.deserializer" -> classOf[StringDeserializer],
       "value.deserializer" -> classOf[StringDeserializer],
       "group.id" -> kafka_groupID,
-      "auto.offset.rest" -> "latest",
+      "auto.offset.reset" -> "latest",
       "enable.auto.commit" -> (false: java.lang.Boolean))
 
     val topics = Array(kafka_topic)
@@ -71,11 +65,6 @@ object KMeansStream {
     // Join epoch time & row
     val myStream = stream.map(record => (record.key + dataset_delimiter + record.value))
     var df_stream: DataFrame = null
-
-    val lgn = Lightning(host = lightning_server)
-    lgn.createSession(heroku_app)
-
-    var viz: Visualization = null
 
     var firstTime = true
     val kMeansFunctions = new org.pfm.spark.utils.Functions(spark)
@@ -158,41 +147,40 @@ object KMeansStream {
 
         val myTableDF = spark.createDataFrame(rowRDD, mainSchemaStream).drop("epoch")
         myTableDF.cache()
-        //
 
-        //val kMeansFunctions = new org.pfm.spark.utils.Functions(spark)
-        val (myDFCalculated, myCentroids) = kMeansFunctions.buildAnomalyDetector(myTableDF, k, n)
-
-        //val kuduTable = new org.pfm.kudu.KuduUtils(spark, masterKudu)
-        // Clean calculated fields
-        val myKuduTable = myDFCalculated.drop("featureVector", "scaledFeatureVector", "pcaScaledFeatureVector")
-
-        kuduTable.writeDataFrameKudu(myKuduTable, "spark_kudu_streamtable", true)
-        kuduTable.sqlGetSelectsKudu("spark_kudu_streamtable", order_folder, realFraud_folder, URLhdfs)
-
-        val pcaArray = myDFCalculated.select("pcaScaledFeatureVector", "cluster").rdd.collect
-
-        val centerX = myCentroids.map(x => (x.apply(0).asInstanceOf[Double]))
-        val centerY = myCentroids.map(x => (x.apply(1).asInstanceOf[Double]))
-        //
-        val x = pcaArray.map(getRowX) ++ centerX
-        val y = pcaArray.map(getRowY) ++ centerY
-
-        val group = pcaArray.map(getCluster) ++ Array.fill(k)(0)
-        val size = 10
-
-        if (firstTime) {
-          viz = lgn.scatterStreaming(x = x, y = y, value = group)
-          log.info(s"URL -> " + viz.getPermalinkURL)
-          println(viz.getPermalinkURL)
-          if (Desktop.isDesktopSupported()) {
-            Desktop.getDesktop.browse(new URI(viz.getPermalinkURL))
-          }
-          firstTime = false
+        // A micro-batch can be empty or too small to train k clusters
+        val rows = myTableDF.count()
+        if (rows <= k) {
+          log.warn(s"Micro-batch skipped: $rows rows are not enough for $k clusters")
         } else {
-          lgn.scatterStreaming(x = x,
-            y = y,
-            value = group, viz = viz)
+        //
+
+          //val kMeansFunctions = new org.pfm.spark.utils.Functions(spark)
+          val (myDFCalculated, myCentroids) = kMeansFunctions.buildAnomalyDetector(myTableDF, k, n)
+
+          //val kuduTable = new org.pfm.kudu.KuduUtils(spark, masterKudu)
+          // Clean calculated fields
+          val myKuduTable = myDFCalculated.drop("featureVector", "scaledFeatureVector", "pcaScaledFeatureVector")
+
+          kuduTable.writeDataFrameKudu(myKuduTable, "spark_kudu_streamtable", true)
+          kuduTable.sqlGetSelectsKudu("spark_kudu_streamtable", order_folder, realFraud_folder, URLhdfs)
+
+          val pcaArray = myDFCalculated.select("pcaScaledFeatureVector", "cluster").rdd.collect
+
+          val centerX = myCentroids.map(x => (x.apply(0).asInstanceOf[Double]))
+          val centerY = myCentroids.map(x => (x.apply(1).asInstanceOf[Double]))
+          //
+          val x = pcaArray.map(getRowX) ++ centerX
+          val y = pcaArray.map(getRowY) ++ centerY
+
+          val group = pcaArray.map(getCluster) ++ Array.fill(myCentroids.length)(0)
+
+          val plot = ScatterPlot.write(plotFile, "K-Means stream", x, y, group, size_point, refreshSeconds = time.toInt)
+          if (firstTime) {
+            println("Plot available on " + plot)
+            ScatterPlot.open(plot)
+            firstTime = false
+          }
         }
 
         myTableDF.unpersist()

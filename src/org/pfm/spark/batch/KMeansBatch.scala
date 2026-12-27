@@ -22,15 +22,8 @@ import org.apache.kudu.client._
 import org.apache.spark.ml.linalg.SQLDataTypes.VectorType
 import scala.util.control.Exception.Catch
 
-import org.viz.lightning._
-import org.viz.lightning.types._
-import org.viz.lightning.Visualization
-
 import org.apache.spark.ml.linalg.Vectors
 import org.apache.spark.sql.functions.udf
-
-import java.awt.Desktop
-import java.net.URI
 
 import org.apache.log4j.Logger
 import org.pfm.spark.utils.Configuration
@@ -40,8 +33,7 @@ object KMeansBatch {
   def main(args: Array[String]): Unit = {
 
     val masterKudu: String = Configuration.props.getString("batch.kudu_server")
-    val lightning_server: String = Configuration.props.getString("batch.lightning_server")
-    val heroku_app: String = Configuration.props.getString("batch.heroku_app")
+    val plotFile: String = Configuration.props.getString("batch.plot_file")
     val size_point: Int = Configuration.props.getInt("batch.size_point")
     val dataset_delimiter: String = Configuration.props.getString("batch.dataset_delimiter")
     val loglevel: String = Configuration.props.getString("app.loglevel")
@@ -93,7 +85,7 @@ object KMeansBatch {
     log.info(s"call picture process --------------------------------------------------")
     val pcaArray = myDFCalculated.select("pcaScaledFeatureVector", "cluster").rdd.collect
 
-    buildPicture(size_point, heroku_app, pcaArray, lightning_server, myCentroids, k)
+    buildPicture(size_point, pcaArray, plotFile, myCentroids)
 
     myDFFile.unpersist()
     log.info(s"end process --------------------------------------------------")
@@ -115,24 +107,17 @@ object KMeansBatch {
     vector + 1
   }
 
-  def buildPicture(size_point: Int, heroku_app: String, myArray: Array[Row], myHost: String, myCentroids: Array[Vector], k: Int) {
-    val lgn = Lightning(host = myHost)
-
-    lgn.createSession(heroku_app)
-
+  def buildPicture(size_point: Int, myArray: Array[Row], plotFile: String, myCentroids: Array[Vector]): Unit = {
     val centerX = myCentroids.map(x => (x.apply(0).asInstanceOf[Double]))
     val centerY = myCentroids.map(x => (x.apply(1).asInstanceOf[Double]))
 
     val x = myArray.map(getRowX) ++ centerX
     val y = myArray.map(getRowY) ++ centerY
-    val group = myArray.map(getCluster) ++ Array.fill(k)(0)
+    val group = myArray.map(getCluster) ++ Array.fill(myCentroids.length)(0)
 
-    val viz = lgn.scatter(x, y, group = group, size = size_point)
-
-    println(viz.getPermalinkURL)
-    if (Desktop.isDesktopSupported()) {
-      Desktop.getDesktop.browse(new URI(viz.getPermalinkURL))
-    }
+    val plot = ScatterPlot.write(plotFile, "K-Means batch", x, y, group, size_point)
+    println("Plot available on " + plot)
+    ScatterPlot.open(plot)
   }
 
 }

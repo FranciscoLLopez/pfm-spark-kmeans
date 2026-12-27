@@ -70,7 +70,7 @@ class KuduUtils(val spark: SparkSession, mastersKudu:String) {
       setNumReplicas(1)
 
     // Create an instance of a KuduContext
-    val kuduContext = new KuduContext(kuduMasters)
+    val kuduContext = new KuduContext(kuduMasters, spark.sparkContext)
     // Check if the table exists, and drop it if it does
     if (!streamMode){
       
@@ -93,18 +93,18 @@ class KuduUtils(val spark: SparkSession, mastersKudu:String) {
     val sqlContext = spark.sqlContext
     val kuduMasters = Seq(mastersKudu).mkString(",")
 
-    val df = sqlContext.read.options(Map("kudu.table" -> kuduTableMain, "kudu.master" -> kuduMasters)).kudu
+    val df = sqlContext.read.options(Map("kudu.table" -> kuduTableMain, "kudu.master" -> kuduMasters)).format("kudu").load()
 
     df.createOrReplaceTempView(kuduTableMain)
     
     
-    val dfOrderUmbral = sqlContext.sql("select id,amount,class,cluster,umbral from "+kuduTableMain+" ORDER BY umbral")
+    val dfOrderUmbral = sqlContext.sql("select id,amount,class,cluster,umbral from "+kuduTableMain+" ORDER BY umbral DESC")
     val dfReal = sqlContext.sql("select id,amount,class,cluster,umbral from "+kuduTableMain+" WHERE class='1'")
 
-    dfOrderUmbral.write.format("com.databricks.spark.csv").mode("Overwrite").option("header", "true").save(URLhdfs+topTen_folder)
+    dfOrderUmbral.write.format("csv").mode("Overwrite").option("header", "true").save(URLhdfs+topTen_folder)
     dfOrderUmbral.show()
     
-    dfReal.write.format("com.databricks.spark.csv").mode("Overwrite").option("header", "true").save(URLhdfs+realFraud_folder)
+    dfReal.write.format("csv").mode("Overwrite").option("header", "true").save(URLhdfs+realFraud_folder)
     dfReal.show()
     
   }
